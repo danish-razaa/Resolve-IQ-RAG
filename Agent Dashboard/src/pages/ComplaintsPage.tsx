@@ -1,6 +1,13 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Complaint, getStoredComplaints, saveCustomComplaint } from "@/data/mockData";
+import {
+  Complaint,
+  ComplaintStatus,
+  getComplaintStatusMap,
+  getStoredComplaints,
+  saveCustomComplaint,
+  setComplaintStatus,
+} from "@/data/mockData";
 import { NewComplaintModal } from "@/components/NewComplaintModal";
 import { Sparkles, Plus } from "lucide-react";
 
@@ -11,23 +18,6 @@ const severityDot: Record<string, string> = {
 };
 
 const categories = ["All", "UPI", "Credit Card", "Debit/ATM", "NetBanking", "Loans", "KYC", "Fraud"] as const;
-
-type ComplaintStatus = "Open" | "In Progress" | "Seen" | "Resolved";
-
-const defaultStatusMap: Record<string, ComplaintStatus> = {
-  "CMP-2024-0847": "Open",
-  "CMP-2024-0846": "In Progress",
-  "CMP-2024-0845": "Seen",
-  "CMP-2024-0844": "Open",
-  "CMP-2024-0843": "In Progress",
-  "CMP-2024-0842": "Resolved",
-  "CMP-2024-0841": "Open",
-  "CMP-2024-0840": "In Progress",
-  "CMP-2024-0839": "Resolved",
-  "CMP-2024-0838": "Open",
-  "CMP-2024-0837": "Seen",
-  "CMP-2024-0836": "Resolved",
-};
 
 const statusStyles: Record<ComplaintStatus, string> = {
   Open: "bg-critical/10 text-critical border-critical/20",
@@ -51,7 +41,9 @@ const statuses: ComplaintStatus[] = ["Open", "In Progress", "Seen", "Resolved"];
 const ComplaintsPage = () => {
   const navigate = useNavigate();
   const [complaintList, setComplaintList] = useState<Complaint[]>([]);
-  const [statusMap, setStatusMap] = useState<Record<string, ComplaintStatus>>(defaultStatusMap);
+  const [statusMap, setStatusMap] = useState<Record<string, ComplaintStatus>>(() =>
+    getComplaintStatusMap()
+  );
   const [severityFilter, setSeverityFilter] = useState<string>("All");
   const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [statusFilter, setStatusFilter] = useState<string>("All");
@@ -60,10 +52,12 @@ const ComplaintsPage = () => {
 
   useEffect(() => {
     setComplaintList(getStoredComplaints());
+    setStatusMap(getComplaintStatusMap());
   }, []);
 
   const handleComplaintCreated = (newComplaint: Complaint) => {
     saveCustomComplaint(newComplaint);
+    setComplaintStatus(newComplaint.id, "Open");
     setComplaintList((prev) => [newComplaint, ...prev]);
     setStatusMap((prev) => ({ ...prev, [newComplaint.id]: "Open" }));
   };

@@ -397,3 +397,337 @@ export const saveCustomComplaint = (newComplaint: Complaint) => {
   }
 };
 
+export type ComplaintStatus = "Open" | "In Progress" | "Seen" | "Resolved";
+
+export type RefundStatus = "Pending" | "Approved" | "Rejected";
+
+export type PayoutMethod =
+  | "Instant UPI Reversal"
+  | "NEFT / IMPS Account Credit"
+  | "Credit Card Chargeback"
+  | "Provisional Fraud Credit";
+
+export interface RefundRequest {
+  id: string;
+  complaintId: string;
+  customerName: string;
+  accountNumber: string;
+  category: string;
+  amount: number;
+  reason: string;
+  requestedBy: string;
+  requestedAt: string;
+  status: RefundStatus;
+  payoutMethod?: PayoutMethod;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorName: string;
+  actorRole: "agent" | "manager";
+  action: string;
+  complaintId: string;
+  details: string;
+}
+
+export const defaultComplaintStatusMap: Record<string, ComplaintStatus> = {
+  "CMP-2024-0847": "Open",
+  "CMP-2024-0846": "In Progress",
+  "CMP-2024-0845": "Seen",
+  "CMP-2024-0844": "Open",
+  "CMP-2024-0843": "In Progress",
+  "CMP-2024-0842": "Resolved",
+  "CMP-2024-0841": "Open",
+  "CMP-2024-0840": "In Progress",
+  "CMP-2024-0839": "Resolved",
+  "CMP-2024-0838": "Open",
+  "CMP-2024-0837": "Seen",
+  "CMP-2024-0836": "Resolved",
+};
+
+export const initialRefundRequests: RefundRequest[] = [
+  {
+    id: "RFD-2024-104",
+    complaintId: "CMP-2024-0847",
+    customerName: "Rajesh Kumar",
+    accountNumber: "****4521",
+    category: "UPI",
+    amount: 15000,
+    reason: "UPI debit without beneficiary credit (TXN9834521); RBI T+1 reversal SLA at 1.5 hrs remaining.",
+    requestedBy: "Ananya Verma (AGT-014)",
+    requestedAt: "2024-12-15 14:40",
+    status: "Pending",
+  },
+  {
+    id: "RFD-2024-103",
+    complaintId: "CMP-2024-0841",
+    customerName: "Vikram Singh",
+    accountNumber: "****5412",
+    category: "Fraud",
+    amount: 48700,
+    reason: "Zero-liability unauthorized POS debit reported within 3 days; requires Manager provisional credit approval.",
+    requestedBy: "Rohan Mehta (AGT-008)",
+    requestedAt: "2024-12-15 14:55",
+    status: "Pending",
+  },
+  {
+    id: "RFD-2024-102",
+    complaintId: "CMP-2024-0838",
+    customerName: "Deepika Joshi",
+    accountNumber: "****4190",
+    category: "UPI",
+    amount: 28000,
+    reason: "Repeat peak-hour UPI failure for merchant payment; high customer churn & RBI escalation risk.",
+    requestedBy: "Priya Nair (AGT-003)",
+    requestedAt: "2024-12-15 14:50",
+    status: "Pending",
+  },
+  {
+    id: "RFD-2024-101",
+    complaintId: "CMP-2024-0843",
+    customerName: "Mohammed Irfan",
+    accountNumber: "****6743",
+    category: "Loans",
+    amount: 1300,
+    reason: "Excess EMI debited after repo rate revision; refund/adjustment requires Manager sign-off.",
+    requestedBy: "Ananya Verma (AGT-014)",
+    requestedAt: "2024-12-15 11:20",
+    status: "Pending",
+  },
+  {
+    id: "RFD-2024-099",
+    complaintId: "CMP-2024-0839",
+    customerName: "Ravi Shankar",
+    accountNumber: "****2345",
+    category: "Credit Card",
+    amount: 500,
+    reason: "Annual fee waiver reversal approved for 6-year loyal cardholder.",
+    requestedBy: "Rohan Mehta (AGT-008)",
+    requestedAt: "2024-12-14 16:30",
+    status: "Approved",
+    payoutMethod: "Credit Card Chargeback",
+    reviewedBy: "Siddharth Rao (MGR-001)",
+    reviewedAt: "2024-12-14 17:05",
+    reviewNote: "Approved under loyalty retention policy.",
+  },
+];
+
+const initialAuditLogs: AuditLogEntry[] = [
+  {
+    id: "AUD-9002",
+    timestamp: "2024-12-15 14:55",
+    actorName: "Rohan Mehta",
+    actorRole: "agent",
+    action: "Requested Manager Refund",
+    complaintId: "CMP-2024-0841",
+    details: "Submitted ₹48,700 provisional credit request for unauthorized POS fraud.",
+  },
+  {
+    id: "AUD-9001",
+    timestamp: "2024-12-14 17:05",
+    actorName: "Siddharth Rao",
+    actorRole: "manager",
+    action: "Approved & Issued Refund",
+    complaintId: "CMP-2024-0839",
+    details: "Issued ₹500 via Credit Card Chargeback (RFD-2024-099).",
+  },
+];
+
+export const availableAgents = [
+  "Ananya Verma (AGT-014)",
+  "Rohan Mehta (AGT-008)",
+  "Priya Nair (AGT-003)",
+  "Senior Escalation Desk (MGR-ESC)",
+];
+
+const defaultAssignments: Record<string, string> = {
+  "CMP-2024-0847": "Ananya Verma (AGT-014)",
+  "CMP-2024-0846": "Priya Nair (AGT-003)",
+  "CMP-2024-0844": "Senior Escalation Desk (MGR-ESC)",
+  "CMP-2024-0843": "Ananya Verma (AGT-014)",
+  "CMP-2024-0841": "Rohan Mehta (AGT-008)",
+  "CMP-2024-0838": "Priya Nair (AGT-003)",
+};
+
+const STORAGE = {
+  statuses: "resolveiq_complaint_statuses",
+  refunds: "resolveiq_refund_requests",
+  assignments: "resolveiq_complaint_assignments",
+  audit: "resolveiq_audit_log",
+} as const;
+
+export function extractAmountFromText(text: string): number {
+  const match = text.match(/₹\s?([\d,]+(?:\.\d{1,2})?)/);
+  if (!match) return 0;
+  const parsed = Number(match[1].replace(/,/g, ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function getComplaintStatusMap(): Record<string, ComplaintStatus> {
+  try {
+    const raw = localStorage.getItem(STORAGE.statuses);
+    if (raw) {
+      return { ...defaultComplaintStatusMap, ...JSON.parse(raw) };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { ...defaultComplaintStatusMap };
+}
+
+export function getComplaintStatus(complaint: Complaint): ComplaintStatus {
+  const map = getComplaintStatusMap();
+  if (map[complaint.id]) return map[complaint.id];
+  if (complaint.slaHoursLeft > 48) return "Resolved";
+  if (complaint.slaHoursLeft > 24) return "Seen";
+  if (complaint.slaHoursLeft > 4) return "In Progress";
+  return "Open";
+}
+
+export function setComplaintStatus(complaintId: string, status: ComplaintStatus): void {
+  try {
+    const current = getComplaintStatusMap();
+    localStorage.setItem(STORAGE.statuses, JSON.stringify({ ...current, [complaintId]: status }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getRefundRequests(): RefundRequest[] {
+  try {
+    const raw = localStorage.getItem(STORAGE.refunds);
+    if (raw) {
+      return JSON.parse(raw) as RefundRequest[];
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return initialRefundRequests;
+}
+
+function saveRefundRequests(requests: RefundRequest[]): void {
+  try {
+    localStorage.setItem(STORAGE.refunds, JSON.stringify(requests));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function createRefundRequest(params: {
+  complaint: Complaint;
+  amount: number;
+  reason: string;
+  requestedBy: string;
+  autoApprove?: {
+    payoutMethod: PayoutMethod;
+    reviewedBy: string;
+    reviewNote: string;
+  };
+}): RefundRequest {
+  const existing = getRefundRequests();
+  const now = new Date().toISOString().slice(0, 16).replace("T", " ");
+  const newReq: RefundRequest = {
+    id: `RFD-${Date.now().toString().slice(-6)}`,
+    complaintId: params.complaint.id,
+    customerName: params.complaint.customerName,
+    accountNumber: params.complaint.accountNumber,
+    category: params.complaint.category,
+    amount: params.amount,
+    reason: params.reason,
+    requestedBy: params.requestedBy,
+    requestedAt: now,
+    status: params.autoApprove ? "Approved" : "Pending",
+    ...(params.autoApprove
+      ? {
+          payoutMethod: params.autoApprove.payoutMethod,
+          reviewedBy: params.autoApprove.reviewedBy,
+          reviewedAt: now,
+          reviewNote: params.autoApprove.reviewNote,
+        }
+      : {}),
+  };
+  saveRefundRequests([newReq, ...existing]);
+  return newReq;
+}
+
+export function processRefundDecision(params: {
+  requestId: string;
+  decision: "Approved" | "Rejected";
+  reviewedBy: string;
+  payoutMethod?: PayoutMethod;
+  reviewNote: string;
+}): RefundRequest | null {
+  const requests = getRefundRequests();
+  const now = new Date().toISOString().slice(0, 16).replace("T", " ");
+  let updated: RefundRequest | null = null;
+  const next = requests.map((req) => {
+    if (req.id !== params.requestId) return req;
+    updated = {
+      ...req,
+      status: params.decision,
+      reviewedBy: params.reviewedBy,
+      reviewedAt: now,
+      reviewNote: params.reviewNote,
+      payoutMethod: params.decision === "Approved" ? params.payoutMethod ?? "NEFT / IMPS Account Credit" : undefined,
+    };
+    return updated;
+  });
+  saveRefundRequests(next);
+  if (updated && params.decision === "Approved") {
+    setComplaintStatus((updated as RefundRequest).complaintId, "Resolved");
+  }
+  return updated;
+}
+
+export function getComplaintAssignments(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(STORAGE.assignments);
+    if (raw) {
+      return { ...defaultAssignments, ...JSON.parse(raw) };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { ...defaultAssignments };
+}
+
+export function assignComplaintOwner(complaintId: string, assignee: string): void {
+  try {
+    const current = getComplaintAssignments();
+    localStorage.setItem(STORAGE.assignments, JSON.stringify({ ...current, [complaintId]: assignee }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getAuditLogs(): AuditLogEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE.audit);
+    if (raw) {
+      return JSON.parse(raw) as AuditLogEntry[];
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return initialAuditLogs;
+}
+
+export function appendAuditLog(entry: Omit<AuditLogEntry, "id" | "timestamp">): AuditLogEntry {
+  const existing = getAuditLogs();
+  const nextEntry: AuditLogEntry = {
+    ...entry,
+    id: `AUD-${Date.now().toString().slice(-6)}`,
+    timestamp: new Date().toISOString().slice(0, 16).replace("T", " "),
+  };
+  try {
+    localStorage.setItem(STORAGE.audit, JSON.stringify([nextEntry, ...existing]));
+  } catch {
+    // Ignore storage errors
+  }
+  return nextEntry;
+}
+

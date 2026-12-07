@@ -1,9 +1,36 @@
 import { useParams, useNavigate } from "react-router-dom";
-import { Complaint, getStoredComplaints } from "@/data/mockData";
-import { ArrowLeft, Mail, Phone, Smartphone, Building2, Globe, Sparkles, Loader2 } from "lucide-react";
+import {
+  appendAuditLog,
+  ComplaintStatus,
+  createRefundRequest,
+  extractAmountFromText,
+  getComplaintStatus,
+  getRefundRequests,
+  getStoredComplaints,
+  PayoutMethod,
+  processRefundDecision,
+  RefundRequest,
+  setComplaintStatus,
+} from "@/data/mockData";
+import {
+  ArrowLeft,
+  Mail,
+  Phone,
+  Smartphone,
+  Building2,
+  Globe,
+  Sparkles,
+  Loader2,
+  Banknote,
+  ShieldCheck,
+  Lock,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { processComplaintApi } from "@/lib/api";
+import { getAuthSession } from "@/lib/auth";
 
 const channelIcon: Record<string, React.ElementType> = {
   Email: Mail, Phone: Phone, App: Smartphone, Branch: Building2, Web: Globe,
@@ -19,33 +46,54 @@ const severityColor: Record<string, string> = {
   Low: "bg-low/15 text-low",
 };
 
-type Status = "Open" | "In Progress" | "Resolved" | "Seen";
-const statusOptions: Status[] = ["Open", "In Progress", "Resolved", "Seen"];
+const statusOptions: ComplaintStatus[] = ["Open", "In Progress", "Resolved", "Seen"];
 
-const statusBadgeStyles: Record<Status, string> = {
+const statusBadgeStyles: Record<ComplaintStatus, string> = {
   Open: "bg-critical/10 text-critical",
   "In Progress": "bg-medium/10 text-medium",
   Resolved: "bg-low/10 text-low",
   Seen: "bg-primary/10 text-primary",
 };
 
-const getInitialStatus = (complaint: Complaint): Status => {
-  if (complaint.slaHoursLeft > 48) return "Resolved";
-  if (complaint.slaHoursLeft > 24) return "Seen";
-  if (complaint.slaHoursLeft > 4) return "In Progress";
-  return "Open";
-};
+const payoutMethods: PayoutMethod[] = [
+  "Instant UPI Reversal",
+  "NEFT / IMPS Account Credit",
+  "Credit Card Chargeback",
+  "Provisional Fraud Credit",
+];
 
 const ComplaintDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const session = getAuthSession();
+  const isManager = session.role === "manager";
+
   const allComplaints = getStoredComplaints();
   const complaint = allComplaints.find((c) => c.id === id);
   const [editing, setEditing] = useState(false);
   const [reply, setReply] = useState(complaint?.aiDraftReply ?? "");
-  const [status, setStatus] = useState<Status>(complaint ? getInitialStatus(complaint) : "Open");
+  const [status, setStatus] = useState<ComplaintStatus>(complaint ? getComplaintStatus(complaint) : "Open");
   const [isRegenerating, setIsRegenerating] = useState(false);
+
+  const [refundRequests, setRefundRequests] = useState<RefundRequest[]>(() =>
+    complaint ? getRefundRequests().filter((r) => r.complaintId === complaint.id) : []
+  );
+  const [refundAmount, setRefundAmount] = useState<string>(() =>
+    complaint ? String(extractAmountFromText(complaint.unmaskedText) || 5000) : "5000"
+  );
+  const [refundReason, setRefundReason] = useState<string>(() =>
+    complaint ? `${complaint.complaintType}: ${complaint.rootCause}` : ""
+  );
+  const [payoutMethod, setPayoutMethod] = useState<PayoutMethod>(
+    complaint?.category === "Credit Card"
+      ? "Credit Card Chargeback"
+      : complaint?.category === "Fraud"
+      ? "Provisional Fraud Credit"
+      : complaint?.category === "UPI"
+      ? "Instant UPI Reversal"
+      : "NEFT / IMPS Account Credit"
+  );
 
   if (!complaint) {
     return <div className="text-center py-20 text-muted-foreground">Complaint not found.</div>;
@@ -55,6 +103,12 @@ const ComplaintDetail = () => {
 
   const slaColor = complaint.slaHoursLeft < 2 ? "text-critical sla-pulse" : complaint.slaHoursLeft < 24 ? "text-medium" : "text-success";
   const slaLabel = complaint.slaHoursLeft < 1 ? `${Math.round(complaint.slaHoursLeft * 60)} min left` : `${complaint.slaHoursLeft.toFixed(1)} hrs left`;
+
+  const refreshComplaintRefunds = () => {
+    setRefundRequests(getRefundRequests().filter((r) => r.complaintId === complaint.id));
+  };
+
+  const pendingRefund = refundRequests.find((r) => r.status === "Pending");
 
   const handleApprove = () => {
     toast({ title: "Reply Sent Successfully", description: `Response sent to ${complaint.customerName}` });
@@ -82,6 +136,114 @@ const ComplaintDetail = () => {
     }
   };
 
+  const handleRequestManagerRefund = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(refundAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      toast({
+        title: "Invalid Amount",
+        description: "Enter a valid refund amount greater than ₹0.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const actor = `${session.name}${session.userId ? ` (${session.userId})` : ""}`;
+    const created = createRefundRequest({
+      complaint,
+      amount: numericAmount,
+      reason: refundReason.trim() || complaint.rootCause,
+      requestedBy: actor,
+    });
+    appendAuditLog({
+      actorName: session.name,
+      actorRole: "agent",
+      action: "Requested Manager Refund",
+      complaintId: complaint.id,
+      details: `Submitted ₹${numericAmount.toLocaleString("en-IN")} refund request (${created.id}) for manager approval.`,
+    });
+    refreshComplaintRefunds();
+    toast({
+      title: "Refund Request Sent to Manager",
+      description: `Request ${created.id} for ₹${numericAmount.toLocaleString("en-IN")} is awaiting Manager authorization.`,
+    });
+  };
+
+  const handleManagerIssueDirectRefund = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(refundAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      toast({
+        title: "Invalid Amount",
+        description: "Enter a valid refund amount greater than ₹0.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const actor = `${session.name}${session.userId ? ` (${session.userId})` : ""}`;
+    const created = createRefundRequest({
+      complaint,
+      amount: numericAmount,
+      reason: refundReason.trim() || complaint.rootCause,
+      requestedBy: actor,
+      autoApprove: {
+        payoutMethod,
+        reviewedBy: actor,
+        reviewNote: "Issued directly by Manager from Complaint Detail.",
+      },
+    });
+    setComplaintStatus(complaint.id, "Resolved");
+    setStatus("Resolved");
+    appendAuditLog({
+      actorName: session.name,
+      actorRole: "manager",
+      action: "Issued Direct Manager Refund",
+      complaintId: complaint.id,
+      details: `Disbursed ₹${numericAmount.toLocaleString("en-IN")} via ${payoutMethod} (${created.id}).`,
+    });
+    refreshComplaintRefunds();
+    toast({
+      title: "Refund Issued",
+      description: `₹${numericAmount.toLocaleString("en-IN")} disbursed to ${complaint.customerName} via ${payoutMethod}.`,
+    });
+  };
+
+  const handleManagerPendingDecision = (decision: "Approved" | "Rejected") => {
+    if (!pendingRefund) return;
+    const reviewer = `${session.name}${session.userId ? ` (${session.userId})` : ""}`;
+    const updated = processRefundDecision({
+      requestId: pendingRefund.id,
+      decision,
+      reviewedBy: reviewer,
+      payoutMethod: decision === "Approved" ? payoutMethod : undefined,
+      reviewNote:
+        decision === "Approved"
+          ? "Verified & approved from Complaint Detail."
+          : "Rejected by Manager after complaint review.",
+    });
+    if (updated) {
+      if (decision === "Approved") {
+        setStatus("Resolved");
+      }
+      appendAuditLog({
+        actorName: session.name,
+        actorRole: "manager",
+        action: decision === "Approved" ? "Approved & Issued Refund" : "Rejected Refund Request",
+        complaintId: complaint.id,
+        details:
+          decision === "Approved"
+            ? `Issued ₹${updated.amount.toLocaleString("en-IN")} via ${updated.payoutMethod} (${updated.id}).`
+            : `Rejected ₹${updated.amount.toLocaleString("en-IN")} request (${updated.id}).`,
+      });
+      refreshComplaintRefunds();
+      toast({
+        title: decision === "Approved" ? "Refund Approved & Disbursed" : "Refund Rejected",
+        description: `${updated.id} (${updated.complaintId}) marked ${decision}.`,
+      });
+    }
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
@@ -94,8 +256,9 @@ const ComplaintDetail = () => {
           <select
             value={status}
             onChange={(e) => {
-              const newStatus = e.target.value as Status;
+              const newStatus = e.target.value as ComplaintStatus;
               setStatus(newStatus);
+              setComplaintStatus(complaint.id, newStatus);
               toast({ title: "Status Updated", description: `Complaint marked as ${newStatus}` });
             }}
             className={`text-xs font-semibold rounded-lg px-3 py-1.5 border border-border cursor-pointer ${statusBadgeStyles[status]}`}
@@ -125,6 +288,181 @@ const ComplaintDetail = () => {
             <div className="flex items-center gap-2 text-xs text-muted-foreground pt-2 border-t border-border">
               <ChannelIcon className="h-3.5 w-3.5" /><span>{complaint.channel}</span><span>·</span><span>{complaint.timestamp}</span>
             </div>
+          </div>
+
+          {/* Role-Gated Refund Action Card */}
+          <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Banknote className="h-4 w-4 text-primary" />
+                <h3 className="text-sm font-semibold text-foreground">Refund & Financial Action</h3>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  isManager
+                    ? "bg-amber-500/15 text-amber-700 border-amber-500/30"
+                    : "bg-secondary text-muted-foreground border-border"
+                }`}
+              >
+                {isManager ? <ShieldCheck className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                {isManager ? "Manager Authorized" : "Manager Duty Only"}
+              </span>
+            </div>
+
+            {refundRequests.length > 0 && (
+              <div className="space-y-2">
+                {refundRequests.map((r) => (
+                  <div key={r.id} className="p-3 rounded-lg border border-border bg-background/60 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-semibold text-foreground">
+                        {r.id} · ₹{r.amount.toLocaleString("en-IN")}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          r.status === "Approved"
+                            ? "bg-success/15 text-success"
+                            : r.status === "Rejected"
+                            ? "bg-critical/15 text-critical"
+                            : "bg-warning/15 text-warning"
+                        }`}
+                      >
+                        {r.status}
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground">{r.reason}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Requested by {r.requestedBy} ({r.requestedAt})
+                    </p>
+                    {r.reviewedBy && (
+                      <p className="text-[11px] text-foreground">
+                        {r.status} by {r.reviewedBy}
+                        {r.payoutMethod ? ` via ${r.payoutMethod}` : ""}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {isManager ? (
+              pendingRefund ? (
+                <div className="space-y-3 pt-1 border-t border-border">
+                  <div>
+                    <label className="text-xs font-medium text-foreground block mb-1">
+                      Disbursement Method for {pendingRefund.id}
+                    </label>
+                    <select
+                      value={payoutMethod}
+                      onChange={(e) => setPayoutMethod(e.target.value as PayoutMethod)}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                    >
+                      {payoutMethods.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleManagerPendingDecision("Approved")}
+                      className="px-3.5 py-2 rounded-lg bg-success text-primary-foreground text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Issue Refund (₹{pendingRefund.amount.toLocaleString("en-IN")})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleManagerPendingDecision("Rejected")}
+                      className="px-3.5 py-2 rounded-lg border border-critical/40 text-critical text-xs font-semibold hover:bg-critical/10 flex items-center gap-1.5"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Reject Request
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleManagerIssueDirectRefund} className="space-y-3 pt-1 border-t border-border">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-medium text-foreground block mb-1">Refund Amount (₹)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={refundAmount}
+                        onChange={(e) => setRefundAmount(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground block mb-1">Payout Method</label>
+                      <select
+                        value={payoutMethod}
+                        onChange={(e) => setPayoutMethod(e.target.value as PayoutMethod)}
+                        className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                      >
+                        {payoutMethods.map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-foreground block mb-1">Authorization Note</label>
+                    <input
+                      type="text"
+                      value={refundReason}
+                      onChange={(e) => setRefundReason(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 flex items-center gap-1.5"
+                  >
+                    <Banknote className="h-3.5 w-3.5" />
+                    Issue Refund Now
+                  </button>
+                </form>
+              )
+            ) : (
+              <div className="space-y-3 pt-1 border-t border-border">
+                <div className="p-2.5 rounded-lg bg-secondary/70 border border-border text-[11px] text-muted-foreground flex items-start gap-2">
+                  <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-foreground" />
+                  <span>
+                    Issuing refunds is restricted to Managers. Agents can submit a refund approval request to the Manager Queue.
+                  </span>
+                </div>
+                {!pendingRefund && (
+                  <form onSubmit={handleRequestManagerRefund} className="space-y-2.5">
+                    <div>
+                      <label className="text-xs font-medium text-foreground block mb-1">Disputed Amount (₹)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={refundAmount}
+                        onChange={(e) => setRefundAmount(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-foreground block mb-1">Justification for Manager</label>
+                      <input
+                        type="text"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs text-foreground"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+                    >
+                      Request Manager Refund Approval
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

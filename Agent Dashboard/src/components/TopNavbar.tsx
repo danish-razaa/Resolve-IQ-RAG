@@ -1,12 +1,14 @@
-import { Bell, LogOut, Radio } from "lucide-react";
+import { Bell, LogOut, Radio, ShieldCheck, UserCheck } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { checkApiHealth, HealthResponse } from "@/lib/api";
+import { getAuthSession, logoutUser } from "@/lib/auth";
 
 const TopNavbar = () => {
   const navigate = useNavigate();
-  const agent = localStorage.getItem("agent_name") || "Agent";
-  const initials = agent.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+  const session = getAuthSession();
+  const displayName = session.name || (session.role === "manager" ? "Manager" : "Agent");
+  const initials = displayName.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
   const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
   const [healthData, setHealthData] = useState<HealthResponse | null>(null);
 
@@ -32,8 +34,7 @@ const TopNavbar = () => {
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("agent_logged_in");
-    localStorage.removeItem("agent_name");
+    logoutUser();
     navigate("/login");
   };
 
@@ -41,7 +42,8 @@ const TopNavbar = () => {
     <header className="h-14 border-b border-border bg-card flex items-center justify-between px-6 sticky top-0 z-40">
       <div className="flex items-center gap-3">
         <h2 className="text-sm font-semibold text-foreground">
-          Resolve<span className="text-primary">IQ</span> — Agent Dashboard
+          Resolve<span className="text-primary">IQ</span> —{" "}
+          {session.role === "manager" ? "Manager Portal" : "Agent Dashboard"}
         </h2>
 
         {/* Backend Connectivity Status Badge */}
@@ -76,13 +78,41 @@ const TopNavbar = () => {
             3
           </span>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+              session.role === "manager"
+                ? "bg-amber-500/15 text-amber-700 border-amber-500/30"
+                : "bg-primary/10 text-primary border-primary/20"
+            }`}
+          >
+            {session.role === "manager" ? (
+              <ShieldCheck className="h-3 w-3" />
+            ) : (
+              <UserCheck className="h-3 w-3" />
+            )}
+            {session.role === "manager" ? "Manager" : "Agent"}
+          </span>
+
           <div className="h-8 w-8 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-semibold">
             {initials}
           </div>
-          <span className="text-sm font-medium text-foreground">{agent}</span>
+          <div className="leading-tight">
+            <span className="text-sm font-medium text-foreground block">{displayName}</span>
+            {session.userId && (
+              <span className="text-[10px] font-mono text-muted-foreground block">
+                {session.userId}
+              </span>
+            )}
+          </div>
         </div>
-        <button onClick={handleLogout} className="p-2 rounded-md hover:bg-secondary transition-colors text-muted-foreground hover:text-foreground" title="Sign Out">
+
+        <button
+          onClick={handleLogout}
+          className="p-2 rounded-md hover:bg-secondary transition-colors text-muted-foreground hover:text-foreground"
+          title="Sign Out"
+        >
           <LogOut className="h-4 w-4" />
         </button>
       </div>
